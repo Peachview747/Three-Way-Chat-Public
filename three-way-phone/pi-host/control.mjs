@@ -72,7 +72,7 @@ export const ACTIONS={
   'shutdown':{label:'Shut down the Pi',confirm:true,run:()=>sudo(['shutdown','-h','+0'],{timeout:5000}).then(()=>({ok:true,out:'Shutting down. It stays off until power is cycled.'}))},
   'free-memory':{label:'Free cached memory',run:()=>sudo(['sh','-c','sync; echo 3 > /proc/sys/vm/drop_caches; free -h'])},
   'speed-test':{label:'Internet speed test',run:speedTest},
-  'update-ytdlp':{label:'Update the YouTube downloader',run:()=>sudo(['-u','video-pilot','/opt/video-pilot/pi-host/.venv/bin/pip','install','-q','-U','yt-dlp','yt-dlp-ejs'],{timeout:180_000})
+  'update-ytdlp':{label:'Update the YouTube downloader',run:()=>sudo(['/opt/video-pilot/pi-host/.venv/bin/pip','install','-q','-U','yt-dlp','yt-dlp-ejs'],{timeout:180_000})
     .then(async r=>({...r,out:(r.ok?'Updated. ':'')+(await sh('/opt/video-pilot/pi-host/.venv/bin/yt-dlp',['--version'])).out}))},
   'top':{label:'What is using the CPU',run:()=>sh('ps',['-eo','pcpu,pmem,etime,comm','--sort=-pcpu']).then(r=>({...r,out:r.out.split('\n').slice(0,9).join('\n')}))},
   'logs:video-pilot':{label:'Video Pilot log (last 25 lines)',run:()=>sudo(['journalctl','-u','video-pilot','-n','25','--no-pager','-o','short'])},
