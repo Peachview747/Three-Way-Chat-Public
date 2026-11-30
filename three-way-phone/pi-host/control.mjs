@@ -6,7 +6,7 @@
 // This service already has passwordless sudo, so it reads system state and
 // runs the fixed list of actions below; it never runs arbitrary commands.
 import http from 'node:http';
-import {execFile} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
 import {readFile,statfs} from 'node:fs/promises';
 import {timingSafeEqual} from 'node:crypto';
 import os from 'node:os';
@@ -14,6 +14,7 @@ import os from 'node:os';
 const OWNER='peachview', OWNER_UID=1000;
 const SYSTEM_SERVICES={'video-pilot':'Video Pilot','ai-room':'AI Room'};
 const USER_SERVICES={'claude-rc':'Claude Remote Control','video-pilot-live':'Netflix/Hulu helper','video-pilot-signin':'YouTube sign-in helper'};
+const UPDATE_LOG='/srv/pi-data/update-log.txt', UPDATE_STEPS=['unlock','update','lock'];
 const USER_ENV=[`XDG_RUNTIME_DIR=/run/user/${OWNER_UID}`,`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${OWNER_UID}/bus`];
 
 function sh(command,args,{timeout=15_000}={}) {
@@ -58,6 +59,13 @@ async function state(result) {
   const r=await result,fields=Object.fromEntries(r.out.split('\n').map(line=>line.split(/=(.*)/s).slice(0,2)));
   const since=Date.parse(fields.ActiveEnterTimestamp||'');
   return {active:fields.ActiveState||'unknown',sub:fields.SubState||'',since:Number.isFinite(since)?since:null};
+}
+
+// The update log (last lines) and whether a step is still running.
+async function updateLog() {
+  const text=await readFile(UPDATE_LOG,'utf8').catch(()=>'');
+  const running=(await sh('pgrep',['-f','update-step.sh'])).ok;
+  return {text:text.split('\n').slice(-400).join('\n'),running};
 }
 
 // The fixed actions behind the page's buttons.
@@ -118,6 +126,14 @@ export function createControlServer({store,key,relay=()=>null,alerts=null,voice=
         const result=await action.run();
         return reply(200,{ok:result.ok,output:(result.out||result.err||'').slice(-6000)||(result.ok?'Done.':'It did not work.')});
       }
+      // The system update, one step at a time; the log keeps going across reboots.
+      if(url.pathname==='/update'&&req.method==='POST') {
+        if(!UPDATE_STEPS.includes(body.step))return reply(400,{error:'Unknown update step.'});
+        if((await updateLog()).running)return reply(409,{error:'An update step is already running.'});
+        spawn('sudo',['-n','/opt/pi-control/update-step.sh',body.step],{detached:true,stdio:'ignore'}).unref();
+        return reply(200,{ok:true});
+      }
+      if(url.pathname==='/update/log')return reply(200,await updateLog());
       return reply(404,{error:'Not found.'});
     } catch(error) {if(!res.headersSent)reply(500,{error:String(error.message||error)})}
   }).listen(port,host);
