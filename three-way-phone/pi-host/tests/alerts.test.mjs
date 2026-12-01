@@ -29,3 +29,16 @@ test('problems wait for outages, then repeat at most hourly', async () => {
   clock.now += 60 * 60_000; await alerts.check(); assert.equal(alerts.since(0).alerts.length, 4, 'both again after an hour');
   assert.equal(shortTitle('One two three four five six seven eight nine ten eleven'), 'One two three four five six seven eight nine ten…');
 });
+
+test('a Pi Control approval request is announced once', async () => {
+  const {mkdtemp, writeFile} = await import('node:fs/promises');
+  const {tmpdir} = await import('node:os');
+  const dir = await mkdtemp(`${tmpdir()}/alerts-`);
+  const file = `${dir}/approvals.json`;
+  await writeFile(file, JSON.stringify({pending: [{id: 4, task: 9, summary: 'It deletes a downloaded video, which cannot be undone.'}]}));
+  const alerts = new Alerts({health: async () => ({}), approvalsFile: file});
+  await alerts.checkApprovals(); await alerts.checkApprovals();
+  const {alerts: list} = alerts.since(0);
+  assert.equal(list.length, 1);
+  assert.match(list[0].text, /approval, number 4.*deletes a downloaded video.*Approvals in the portal/);
+});

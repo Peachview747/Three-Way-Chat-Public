@@ -2,11 +2,13 @@
 // downloads and for trouble (heat, power, a stopped service, no internet,
 // a full disk). Open portal pages fetch new alerts, show them and say them
 // in Claude's voice. Each problem is announced at most once an hour.
+// Pi Control approval requests are announced once each.
+import {readFile} from 'node:fs/promises';
 const CHECK_MS = 30_000, REPEAT_MS = 60 * 60_000, OUTAGE_MS = 5 * 60_000, KEEP = 50;
 
 export class Alerts {
-  constructor({health, fetcher = globalThis.fetch, now = () => Date.now(), videoPilot = 'http://127.0.0.1:5001'}) {
-    this.health = health; this.fetch = fetcher; this.now = now; this.videoPilot = videoPilot;
+  constructor({health, fetcher = globalThis.fetch, now = () => Date.now(), videoPilot = 'http://127.0.0.1:5001', approvalsFile = '/run/pi-mcp/public/approvals.json'}) {
+    this.health = health; this.fetch = fetcher; this.now = now; this.videoPilot = videoPilot; this.approvalsFile = approvalsFile; this.askedFor = new Set();
     this.list = []; this.nextId = 1; this.ready = null; this.lastSaid = new Map(); this.started = new Map();
   }
   start() { const tick = () => this.check().catch(() => {}); setTimeout(tick, 5000); setInterval(tick, CHECK_MS).unref?.(); return this; }
@@ -30,6 +32,7 @@ export class Alerts {
 
   async check() {
     await this.checkDownloads().catch(() => {});
+    await this.checkApprovals().catch(() => {});
     const h = await this.health();
     const v = h.vitals;
     this.problem('hot', v.temperature >= 80, `Heads up: the Pi is running hot, ${Math.round(v.temperature)} degrees.`);
@@ -39,6 +42,16 @@ export class Alerts {
     this.problem('internet', !h.network.internet, 'Heads up: the Pi has been offline for five minutes.', OUTAGE_MS);
     const data = v.disks.find(disk => disk.path !== '/');
     if (data) this.problem('disk', data.free / data.total < 0.1, `Heads up: the Pi is almost out of space, ${Math.round(data.free / 1e9)} gigabytes left.`);
+  }
+
+  // A Pi Control task is waiting for the owner's approval (written by the Pi guard).
+  async checkApprovals() {
+    const {pending = []} = JSON.parse(await readFile(this.approvalsFile, 'utf8'));
+    for (const a of pending) {
+      if (this.askedFor.has(a.id)) continue;
+      this.askedFor.add(a.id);
+      this.add(`Claude needs your approval, number ${a.id}, for a task on the Pi. ${a.summary || ''} Open Approvals in the portal to answer.`.replace(/\s+/g, ' ').trim(), 'approval');
+    }
   }
 
   async checkDownloads() {
